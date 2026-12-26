@@ -2,8 +2,8 @@
 // @name         BTS Property Excel Assistant
 // @namespace    https://btsproperty.mtnirancell.ir/
 // @author       Ebrahim Shenavar | Irancell
-// @version      6.5.7
-// @description  Inline panel (max-width 1020px) under topmenu-nav; safe Excel review and form population (v6.5.6)
+// @version      6.5.8
+// @description  Inline panel (max-width 1020px) under topmenu-nav; safe Excel review and form population (v6.5.8)
 // @match        https://btsproperty.mtnirancell.ir/Site_Action.aspx*
 // @downloadURL  https://github.com/Shenavar-Dev/Load-Excel-To-Web/raw/refs/heads/main/bts_property_assistant.user.js
 // @updateURL    https://github.com/Shenavar-Dev/Load-Excel-To-Web/raw/refs/heads/main/bts_property_assistant.user.js
@@ -12,6 +12,12 @@
 // ==/UserScript==
 
 /*
+ * Version 6.5.8:
+ * - حفظ رنگ سبز (epf-filled) روی همهٔ فیلدهای تغییریافته حتی پس از Calculate و postbackهای صفحه.
+ * - نمایش مقدار فعلی AMOUNT NET (Content_TB_AMOUNT_NET) در کنار Contract Gross Yearly Base داخل پنل.
+ * - اسکرول خودکار به ابتدای فرم (کنار Site ID) پس از اتمام «اعمال در فرم وب» و بسته شدن پنل.
+ * - افزودن نوار شناور کوچک پایین صفحه برای «کپی Site ID» (با میانبر Alt+S) و «رفتن به دکمه ذخیره» (ادغام اسکریپت کمکی).
+ *
  * Version 6.5.6:
  * - تفکیک پیام وضعیت بین «خالی عمدی» و «خطای فرمول اکسل» و نمایش مقدار «فعلی در وب» زیر باکس در حالت‌های خالی، خطای فرمول، نامعتبر و غیرقابل ویرایش.
  * - افزایش یک‌پله‌ای اندازه فونت‌ها و بهبود سلسله‌مراتب خوانایی پنل بدون به‌هم‌ریختن چیدمان چندستونی در عرض 1020px.
@@ -298,6 +304,9 @@
     const SEARCH_BTN_ID = 'Content_btn_Search';
     const SITE_ID_INPUT_ID = 'Content_Txt_SiteID';
     const SITE_INSERT_INPUT_ID = 'Content_Txt_Site_ID_insert';
+    const SITE_ID_HEADER_ID = 'Content_lblSiteIDHeader';
+    const SAVE_BTN_ID = 'Content_btn_Save';
+    const AMOUNT_NET_ID = 'Content_TB_AMOUNT_NET';
     const DATE_OPTIONAL_TYPES = ['NOT DELIVERED', 'SITE SHARING', 'PURCHASED'];
 
     let initNote = '';
@@ -336,6 +345,7 @@
     const controls = Object.create(null);
     const rows = Object.create(null);
     const groupEls = [];
+    let amountNetHintEl = null;
     const modalRowEls = [];
     let built = false;
     let contractFixTimer = null;
@@ -816,6 +826,21 @@
         .epf-confirm-actions { display: flex; justify-content: center; gap: 10px; }
         .epf-confirm-actions .epf-btn { min-width: 135px; }
 
+        /* Floating helper buttons (merged from Scroll & Insert) */
+        #epf-quick-nav {
+            position: fixed; bottom: 20px; left: 20px; z-index: 10001;
+            display: flex; flex-direction: column; gap: 8px;
+        }
+        .epf-quick-btn {
+            padding: 8px 14px; border: none; border-radius: 8px; color: #fff;
+            font: bold 12px Irancell, Tahoma, sans-serif; cursor: pointer;
+            white-space: nowrap; box-shadow: 0 4px 12px rgba(0,0,0,.25);
+            transition: transform .15s ease; text-align: right;
+        }
+        .epf-quick-btn:hover { transform: scale(1.04); }
+        .epf-quick-copy { background: #009688; }
+        .epf-quick-save { background: #3f51b5; }
+
         @media (max-width: 768px) {
             #epf-header-btn { padding: 6px 10px; font-size: 12.5px; gap: 4px; }
             .epf-content { padding: 8px; }
@@ -1050,6 +1075,12 @@
                     current.append(document.createTextNode('فعلی در وب: '), currentValue);
                     meta.append(status, current);
                     wrap.append(control, meta);
+                    if (key === FIELD_KEYS.AMOUNT) {
+                        amountNetHintEl = makeElement('div', 'epf-field-cur');
+                        amountNetHintEl.id = 'epf-amount-net-hint';
+                        amountNetHintEl.hidden = true;
+                        wrap.appendChild(amountNetHintEl);
+                    }
                     if (key === FIELD_KEYS.CONTRACT_TYPE) wrap.appendChild(buildContractBox());
                     cell.append(label, wrap);
                     rowEl.appendChild(cell);
@@ -1331,6 +1362,17 @@
         const identity = validateIdentity();
         updateApplyState();
 
+        if (amountNetHintEl) {
+            const netEl = document.getElementById(AMOUNT_NET_ID);
+            const netVal = netEl ? String(netEl.value || '').trim() : '';
+            if (netVal) {
+                amountNetHintEl.textContent = 'خالص فعلی در وب (AMOUNT NET): ' + netVal;
+                amountNetHintEl.hidden = false;
+            } else {
+                amountNetHintEl.hidden = true;
+            }
+        }
+
         if (state.searching || state.calculating) return;
         const invalidFields = WEB_FIELDS.filter(field => isFieldEnabled(field.key) && rows[field.key].row.dataset.st === 'invalid-select');
         let message = identity.message;
@@ -1600,8 +1642,20 @@
         return { applied: true, element: info.element, field };
     }
 
-    function finishApply(changedCount, skippedInvalid, calcState, failedApply, calcSource) {
+    function reapplyFilledHighlight(appliedKeys) {
+        if (!Array.isArray(appliedKeys) || !appliedKeys.length) return;
+        appliedKeys.forEach(key => {
+            const field = FIELD_BY_KEY[key];
+            if (!field || !field.id) return;
+            const el = document.getElementById(field.id);
+            if (el) el.classList.add('epf-filled');
+        });
+    }
+
+    function finishApply(changedCount, skippedInvalid, calcState, failedApply, calcSource, appliedKeys) {
         closeAndReset();
+        reapplyFilledHighlight(appliedKeys);
+        scrollToSiteIdTop();
 
         const shortList = items => items.slice(0, 6).join('، ') +
             (items.length > 6 ? ` و ${faNum(items.length - 6)} مورد دیگر` : '');
@@ -1733,13 +1787,14 @@
             }
         });
 
+        const appliedKeys = appliedItems.map(item => item.field.key);
         if (greenCalcKeys.length === 0) {
-            finishApply(changedCount, skippedInvalid, 'none', failedApply);
+            finishApply(changedCount, skippedInvalid, 'none', failedApply, null, appliedKeys);
             return;
         }
         const calcAmount = resolveCalcAmount();
         if (!calcAmount.valid) {
-            finishApply(changedCount, skippedInvalid, 'no-amount', failedApply);
+            finishApply(changedCount, skippedInvalid, 'no-amount', failedApply, null, appliedKeys);
             return;
         }
 
@@ -1775,7 +1830,7 @@
             if (response.cancelled) calcState = 'cancelled';
             else if (response.started === false) calcState = response.error ? 'error' : 'blocked';
             else if (response.error || response.timeout) calcState = 'error';
-            finishApply(changedCount, skippedInvalid, calcState, failedApply, calcAmount.source);
+            finishApply(changedCount, skippedInvalid, calcState, failedApply, calcAmount.source, appliedKeys);
         });
     }
 
@@ -2377,8 +2432,54 @@
         }
     }
 
+    function scrollToSiteIdTop() {
+        const input = document.getElementById(SITE_ID_INPUT_ID);
+        if (!input) return;
+        try {
+            input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        } catch (e) {
+            try { window.scrollTo({ top: Math.max(0, input.offsetTop - 120), behavior: 'smooth' }); } catch (e2) { }
+        }
+    }
+
+    function copyHeaderSiteIdToSearch() {
+        const span = document.getElementById(SITE_ID_HEADER_ID);
+        const input = document.getElementById(SITE_ID_INPUT_ID);
+        scrollToSiteIdTop();
+        if (!span || !input) {
+            showToast('عناصر Site ID پیدا نشدند (صفحه هنوز لود نشده است).', 3000);
+            return;
+        }
+        const text = String(span.textContent || span.innerText || '').trim();
+        if (!text) {
+            showToast('متنی در هدر (Site ID) پیدا نشد.', 3000);
+            return;
+        }
+        const proto = Object.getPrototypeOf(input);
+        const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (desc && desc.set) desc.set.call(input, '');
+        else input.value = '';
+        if (desc && desc.set) desc.set.call(input, text);
+        else input.value = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        input.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
+        if (window.jQuery) {
+            try {
+                window.jQuery(input).trigger('input').trigger('change').trigger('keyup');
+                if (window.jQuery.ui && window.jQuery.ui.autocomplete) {
+                    window.jQuery(input).autocomplete('search', text);
+                }
+            } catch (e) { }
+        }
+        const prevBg = input.style.backgroundColor;
+        input.style.backgroundColor = '#d4edda';
+        setTimeout(() => { input.style.backgroundColor = prevBg; }, 800);
+        showToast('کپی شد: ' + text, 2000);
+    }
+
     function scrollToSaveButton() {
-        const saveBtn = document.getElementById('Content_btn_Save');
+        const saveBtn = document.getElementById(SAVE_BTN_ID);
         if (!saveBtn) {
             showToast('دکمه ذخیره در این صفحه پیدا نشد.', 4000);
             return;
@@ -2399,6 +2500,37 @@
             saveBtn.style.outline = prevOutline;
             saveBtn.style.outlineOffset = prevOutlineOffset;
         }, 1500);
+    }
+
+    let quickNavEl = null;
+    function injectQuickNav() {
+        if (quickNavEl && quickNavEl.parentNode) return;
+        quickNavEl = document.getElementById('epf-quick-nav');
+        if (quickNavEl) return;
+        const box = makeElement('div');
+        box.id = 'epf-quick-nav';
+
+        const copyBtn = makeElement('button', 'epf-quick-btn epf-quick-copy', '📋 کپی Site ID');
+        copyBtn.type = 'button';
+        copyBtn.title = 'کپی متن Site ID به فیلد جستجو (میانبر: Alt+S)';
+        copyBtn.addEventListener('click', copyHeaderSiteIdToSearch);
+
+        const saveBtn = makeElement('button', 'epf-quick-btn epf-quick-save', '⬇️ رفتن به دکمه ذخیره');
+        saveBtn.type = 'button';
+        saveBtn.title = 'اسکرول به دکمه Save [Update]';
+        saveBtn.addEventListener('click', scrollToSaveButton);
+
+        box.append(copyBtn, saveBtn);
+        document.body.appendChild(box);
+        quickNavEl = box;
+    }
+
+    function updateQuickNavVisibility() {
+        if (!quickNavEl) return;
+        const copyBtn = quickNavEl.querySelector('.epf-quick-copy');
+        const saveBtn = quickNavEl.querySelector('.epf-quick-save');
+        if (copyBtn) copyBtn.hidden = !(document.getElementById(SITE_ID_HEADER_ID) && document.getElementById(SITE_ID_INPUT_ID));
+        if (saveBtn) saveBtn.hidden = !document.getElementById(SAVE_BTN_ID);
     }
 
     function waitUntilIdle(maxMs) {
@@ -2490,6 +2622,7 @@
             updateHeaderIdentity();
             refreshAll();
             renderContractFix();
+            updateQuickNavVisibility();
         }, 40);
     }
 
@@ -2554,6 +2687,16 @@
     document.addEventListener('keydown', event => {
         if (event.key !== 'Escape' || !state.isOpen || state.confirmOpen) return;
         if (state.settingsOpen) { leaveSettings(); return; }
+    });
+
+    document.addEventListener('keydown', event => {
+        if (!event.altKey || event.ctrlKey || event.shiftKey || event.metaKey) return;
+        if (event.target instanceof HTMLElement &&
+            (event.target.isContentEditable || ['INPUT', 'TEXTAREA'].includes(event.target.tagName))) return;
+        if (event.key && event.key.toUpperCase() === 'S') {
+            event.preventDefault();
+            copyHeaderSiteIdToSearch();
+        }
     });
 
     // ============================================================
@@ -2630,6 +2773,8 @@
                 updateMapNote();
                 updateGearState();
                 updateChips(null);
+                injectQuickNav();
+                updateQuickNavVisibility();
                 return;
             }
             if (++attempts >= maxAttempts) {
