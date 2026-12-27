@@ -2,8 +2,8 @@
 // @name         BTS Property Excel Assistant
 // @namespace    https://btsproperty.mtnirancell.ir/
 // @author       Ebrahim Shenavar | Irancell
-// @version      6.5.8
-// @description  Inline panel (max-width 1020px) under topmenu-nav; safe Excel review and form population (v6.5.8)
+// @version      6.5.9
+// @description  Inline panel (max-width 1020px) under topmenu-nav; safe Excel review and form population (v6.5.9)
 // @match        https://btsproperty.mtnirancell.ir/Site_Action.aspx*
 // @downloadURL  https://github.com/Shenavar-Dev/Load-Excel-To-Web/raw/refs/heads/main/bts_property_assistant.user.js
 // @updateURL    https://github.com/Shenavar-Dev/Load-Excel-To-Web/raw/refs/heads/main/bts_property_assistant.user.js
@@ -12,6 +12,11 @@
 // ==/UserScript==
 
 /*
+ * Version 6.5.9:
+ * - اصلاح نمایش AMOUNT NET زیر Contract Gross Yearly Base بدون برش (...) و تداخل فونت.
+ * - حذف دکمهٔ تکراری «رفتن به دکمه ذخیره» از فوتر پنل (استفاده از نوار شناور پایین صفحه).
+ * - اطمینان از پاک شدن کامل داده‌ها و کادر پیست پس از اتمام «اعمال در فرم وب» و بسته شدن پنل.
+ *
  * Version 6.5.8:
  * - حفظ رنگ سبز (epf-filled) روی همهٔ فیلدهای تغییریافته حتی پس از Calculate و postbackهای صفحه.
  * - نمایش مقدار فعلی AMOUNT NET (Content_TB_AMOUNT_NET) در کنار Contract Gross Yearly Base داخل پنل.
@@ -686,8 +691,6 @@
         .epf-btn-secondary { color: #45545a; background: #e9edef; }
         .epf-btn-cancel { color: #842029; background: #f8d7da; border: 1px solid #f1aeb5; }
         .epf-btn-cancel:hover:not(:disabled) { background: #f1c2c7; }
-        .epf-btn-goto-save { color: #fff; background: var(--pri); border: 1px solid var(--pri-d); }
-        .epf-btn-goto-save:hover:not(:disabled) { background: var(--pri-d); }
         .epf-btn-reset { width: auto; padding: 6px 12px; font-size: 12px; color: var(--pri); background: #e6f3f8; border: 1px solid #b8dce8; }
         .epf-btn-reset:hover:not(:disabled) { background: #d4ebf4; }
         .epf-content { flex: 1 1 auto; min-height: 0; padding: 11px 15px; overflow: visible; }
@@ -732,6 +735,12 @@
         .epf-meta { margin-top: 3px; font-size: 11.5px; line-height: 1.45; color: var(--mut); }
         .epf-field-status { display: block; min-height: 15px; }
         .epf-field-cur { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #4e5e64; font-size: 11.5px; margin-top: 1px; }
+        .epf-amount-net {
+            display: block; max-width: 100%; overflow: visible; white-space: normal;
+            overflow-wrap: anywhere; color: #0f5132; background: #e8f5e9;
+            border: 1px solid #b9dfc0; border-radius: 5px; padding: 3px 7px;
+            font-family: Irancell, Tahoma, sans-serif !important; font-size: 11.5px; font-weight: 700; margin-top: 4px;
+        }
         [data-st="will-change"] .epf-field-status { color: var(--ok); font-weight: 700; }
         [data-st="not-editable"] .epf-field-status { color: var(--warn); }
         [data-st="invalid-select"] .epf-field-status { color: var(--bad); font-weight: 700; }
@@ -970,12 +979,9 @@
     const applyButton = makeElement('button', 'epf-btn epf-btn-apply', 'اعمال در فرم وب');
     applyButton.type = 'button';
     applyButton.disabled = true;
-    const gotoSaveButton = makeElement('button', 'epf-btn epf-btn-goto-save', '⬇️ رفتن به دکمه ذخیره');
-    gotoSaveButton.type = 'button';
-    gotoSaveButton.id = 'epf-goto-save';
     const cancelButton = makeElement('button', 'epf-btn epf-btn-cancel', 'انصراف');
     cancelButton.type = 'button';
-    footerActions.append(chipsBox, onlyLabel, applyButton, gotoSaveButton, cancelButton);
+    footerActions.append(chipsBox, onlyLabel, applyButton, cancelButton);
     footer.append(footerActions);
 
     const settingsView = makeElement('div', 'epf-content epf-settings');
@@ -1076,7 +1082,7 @@
                     meta.append(status, current);
                     wrap.append(control, meta);
                     if (key === FIELD_KEYS.AMOUNT) {
-                        amountNetHintEl = makeElement('div', 'epf-field-cur');
+                        amountNetHintEl = makeElement('div', 'epf-amount-net');
                         amountNetHintEl.id = 'epf-amount-net-hint';
                         amountNetHintEl.hidden = true;
                         wrap.appendChild(amountNetHintEl);
@@ -1366,7 +1372,7 @@
             const netEl = document.getElementById(AMOUNT_NET_ID);
             const netVal = netEl ? String(netEl.value || '').trim() : '';
             if (netVal) {
-                amountNetHintEl.textContent = 'خالص فعلی در وب (AMOUNT NET): ' + netVal;
+                amountNetHintEl.textContent = 'خالص فعلی: ' + netVal;
                 amountNetHintEl.hidden = false;
             } else {
                 amountNetHintEl.hidden = true;
@@ -1655,6 +1661,7 @@
     function finishApply(changedCount, skippedInvalid, calcState, failedApply, calcSource, appliedKeys) {
         closeAndReset();
         reapplyFilledHighlight(appliedKeys);
+        if (pasteArea) pasteArea.value = '';
         scrollToSiteIdTop();
 
         const shortList = items => items.slice(0, 6).join('، ') +
@@ -2668,7 +2675,6 @@
             showMainMessage('خطای پیش‌بینی‌نشده هنگام اعمال اطلاعات رخ داد. وضعیت فرم را بررسی کنید.', 'error');
         });
     });
-    gotoSaveButton.addEventListener('click', scrollToSaveButton);
     cancelButton.addEventListener('click', () => {
         if (state.searching || state.calculating) cancelActiveWait();
         else requestCancelAndClose();
